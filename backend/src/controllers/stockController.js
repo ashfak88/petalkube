@@ -97,89 +97,94 @@ const adjustStock = async (req, res, next) => {
 // @route   POST /api/stocks/transfer
 // @access  Private/Admin
 const transferStock = async (req, res, next) => {
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
+  const { product: productId, sourceStore: sourceStoreId, destinationStore: destinationStoreId, quantity } = req.body;
 
-    const { product: productId, sourceStore: sourceStoreId, destinationStore: destinationStoreId, quantity } = req.body;
+  // Validate inputs first (before starting any session/transaction)
+  if (!productId || !sourceStoreId || !destinationStoreId || quantity === undefined) {
+    return res.status(400).json({ error: 'Product, source store, destination store, and quantity are required' });
+  }
 
-    // Validate inputs
-    if (!productId || !sourceStoreId || !destinationStoreId || quantity === undefined) {
-      await session.abortTransaction();
+  const transferQty = parseInt(quantity, 10);
+  if (isNaN(transferQty) || transferQty <= 0) {
+    return res.status(400).json({ error: 'Transfer quantity must be a positive integer' });
+  }
+
+  if (sourceStoreId.toString() === destinationStoreId.toString()) {
+    return res.status(400).json({ error: 'Source and destination store must be different' });
+  }
+
+  const maxRetries = 10;
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    const session = await mongoose.startSession();
+    try {
+      session.startTransaction();
+
+      // Verify product exists
+      const productExists = await Product.findById(productId).session(session);
+      if (!productExists) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(404).json({ error: 'Product not found' });
+      }
+
+      // Verify both stores exist
+      const sourceStoreExists = await Store.findById(sourceStoreId).session(session);
+      const destStoreExists = await Store.findById(destinationStoreId).session(session);
+      if (!sourceStoreExists || !destStoreExists) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(404).json({ error: 'One or both stores not found' });
+      }
+
+      // 1. Decrement source stock atomically. Enforce quantity >= transferQty
+      const sourceStock = await Stock.findOneAndUpdate(
+        {
+          product: productId,
+          store: sourceStoreId,
+          quantity: { $gte: transferQty },
+        },
+        { $inc: { quantity: -transferQty } },
+        { new: true, session }
+      );
+
+      if (!sourceStock) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(400).json({
+          error: 'Transfer failed: insufficient stock at the source store or stock entry does not exist',
+        });
+      }
+
+      // 2. Increment destination stock. Upsert if it does not exist.
+      const destStock = await Stock.findOneAndUpdate(
+        { product: productId, store: destinationStoreId },
+        { $inc: { quantity: transferQty } },
+        { upsert: true, new: true, setDefaultsOnInsert: true, session }
+      );
+
+      await session.commitTransaction();
       session.endSession();
-      return res.status(400).json({ error: 'Product, source store, destination store, and quantity are required' });
-    }
 
-    const transferQty = parseInt(quantity, 10);
-    if (isNaN(transferQty) || transferQty <= 0) {
-      await session.abortTransaction();
-      session.endSession();
-      return res.status(400).json({ error: 'Transfer quantity must be a positive integer' });
-    }
-
-    if (sourceStoreId.toString() === destinationStoreId.toString()) {
-      await session.abortTransaction();
-      session.endSession();
-      return res.status(400).json({ error: 'Source and destination store must be different' });
-    }
-
-    // Verify product exists
-    const productExists = await Product.findById(productId).session(session);
-    if (!productExists) {
-      await session.abortTransaction();
-      session.endSession();
-      return res.status(404).json({ error: 'Product not found' });
-    }
-
-    // Verify both stores exist
-    const sourceStoreExists = await Store.findById(sourceStoreId).session(session);
-    const destStoreExists = await Store.findById(destinationStoreId).session(session);
-    if (!sourceStoreExists || !destStoreExists) {
-      await session.abortTransaction();
-      session.endSession();
-      return res.status(404).json({ error: 'One or both stores not found' });
-    }
-
-    // 1. Decrement source stock atomically. Enforce quantity >= transferQty
-    const sourceStock = await Stock.findOneAndUpdate(
-      {
-        product: productId,
-        store: sourceStoreId,
-        quantity: { $gte: transferQty },
-      },
-      { $inc: { quantity: -transferQty } },
-      { new: true, session }
-    );
-
-    if (!sourceStock) {
-      await session.abortTransaction();
-      session.endSession();
-      return res.status(400).json({
-        error: 'Transfer failed: insufficient stock at the source store or stock entry does not exist',
+      return res.json({
+        message: 'Transfer successful',
+        sourceStock,
+        destinationStock: destStock,
       });
+    } catch (error) {
+      if (session.inTransaction()) {
+        await session.abortTransaction();
+      }
+      session.endSession();
+
+      const isTransient = error.errorLabels && error.errorLabels.includes('TransientTransactionError');
+      if (isTransient && attempt < maxRetries) {
+        // Backoff slightly before retrying
+        await new Promise((resolve) => setTimeout(resolve, Math.random() * 50 + 10));
+        continue;
+      }
+
+      return next(error);
     }
-
-    // 2. Increment destination stock. Upsert if it does not exist.
-    const destStock = await Stock.findOneAndUpdate(
-      { product: productId, store: destinationStoreId },
-      { $inc: { quantity: transferQty } },
-      { upsert: true, new: true, setDefaultsOnInsert: true, session }
-    );
-
-    await session.commitTransaction();
-    session.endSession();
-
-    res.json({
-      message: 'Transfer successful',
-      sourceStock,
-      destinationStock: destStock,
-    });
-  } catch (error) {
-    if (session.inTransaction()) {
-      await session.abortTransaction();
-    }
-    session.endSession();
-    next(error);
   }
 };
 
