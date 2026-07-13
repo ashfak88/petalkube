@@ -5,6 +5,8 @@ const productRoutes = require('./routes/productRoutes');
 const storeRoutes = require('./routes/storeRoutes');
 const stockRoutes = require('./routes/stockRoutes');
 
+const { errorHandler } = require('./middleware/errorMiddleware');
+
 const app = express();
 
 app.use(cors());
@@ -19,4 +21,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/stores', storeRoutes);
 app.use('/api/stocks', stockRoutes);
+
+app.use(errorHandler);
+
 module.exports = app;
