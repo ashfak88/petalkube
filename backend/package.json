@@ -1,0 +1,25 @@
+{
+  "name": "multi-store-stock-backend",
+  "version": "1.0.0",
+  "description": "Backend for Multi-Store Stock Movement MERN app",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "test": "mocha tests/**/*.test.js --timeout 10000 --exit"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.4.1"
+  },
+  "devDependencies": {
+    "chai": "^4.4.1",
+    "mocha": "^10.4.0",
+    "nodemon": "^3.1.3",
+    "supertest": "^7.0.0"
+  }
+}
