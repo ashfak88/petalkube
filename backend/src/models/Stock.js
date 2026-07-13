@@ -24,7 +24,6 @@ const stockSchema = new mongoose.Schema(
   }
 );
 
-// Compound unique index to ensure only one stock entry per product per store
 stockSchema.index({ product: 1, store: 1 }, { unique: true });
 
 module.exports = mongoose.model('Stock', stockSchema);

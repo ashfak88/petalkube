@@ -1,8 +1,5 @@
 const Product = require('../models/Product');
 
-// @desc    Create a new product
-// @route   POST /api/products
-// @access  Private/Admin
 const createProduct = async (req, res, next) => {
   try {
     const { name, sku } = req.body;
@@ -13,7 +10,6 @@ const createProduct = async (req, res, next) => {
 
     const cleanSku = sku.toUpperCase().trim();
 
-    // Check SKU uniqueness
     const skuExists = await Product.findOne({ sku: cleanSku });
     if (skuExists) {
       return res.status(400).json({ error: 'Product with this SKU already exists' });
@@ -30,9 +26,6 @@ const createProduct = async (req, res, next) => {
   }
 };
 
-// @desc    Get all products
-// @route   GET /api/products
-// @access  Private (Logged-in users)
 const getProducts = async (req, res, next) => {
   try {
     const products = await Product.find({}).sort({ createdAt: -1 });

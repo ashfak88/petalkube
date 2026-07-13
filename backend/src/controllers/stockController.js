@@ -3,9 +3,6 @@ const Stock = require('../models/Stock');
 const Product = require('../models/Product');
 const Store = require('../models/Store');
 
-// @desc    Get all stock entries with optional low-stock filter
-// @route   GET /api/stocks
-// @access  Private (Logged-in users)
 const getStocks = async (req, res, next) => {
   try {
     const query = {};
@@ -29,9 +26,6 @@ const getStocks = async (req, res, next) => {
   }
 };
 
-// @desc    Adjust product stock at a store
-// @route   POST /api/stocks/adjust
-// @access  Private/Admin
 const adjustStock = async (req, res, next) => {
   try {
     const { product: productId, store: storeId, quantity: delta } = req.body;
@@ -45,20 +39,17 @@ const adjustStock = async (req, res, next) => {
       return res.status(400).json({ error: 'Quantity delta must be a non-zero integer' });
     }
 
-    // Verify product exists
     const productExists = await Product.findById(productId);
     if (!productExists) {
       return res.status(404).json({ error: 'Product not found' });
     }
 
-    // Verify store exists
     const storeExists = await Store.findById(storeId);
     if (!storeExists) {
       return res.status(404).json({ error: 'Store not found' });
     }
 
     if (intDelta > 0) {
-      // Positive adjustment: increment stock, create (upsert) if not exists
       const updatedStock = await Stock.findOneAndUpdate(
         { product: productId, store: storeId },
         { $inc: { quantity: intDelta } },
@@ -67,8 +58,6 @@ const adjustStock = async (req, res, next) => {
 
       return res.json(updatedStock);
     } else {
-      // Negative adjustment: decrement stock. Ensure it doesn't go below 0.
-      // We search for stock >= absolute value of delta
       const decrementVal = -intDelta;
       const updatedStock = await Stock.findOneAndUpdate(
         {
@@ -93,13 +82,9 @@ const adjustStock = async (req, res, next) => {
   }
 };
 
-// @desc    Transfer product stock from one store to another
-// @route   POST /api/stocks/transfer
-// @access  Private/Admin
 const transferStock = async (req, res, next) => {
   const { product: productId, sourceStore: sourceStoreId, destinationStore: destinationStoreId, quantity } = req.body;
 
-  // Validate inputs first (before starting any session/transaction)
   if (!productId || !sourceStoreId || !destinationStoreId || quantity === undefined) {
     return res.status(400).json({ error: 'Product, source store, destination store, and quantity are required' });
   }
@@ -119,7 +104,6 @@ const transferStock = async (req, res, next) => {
     try {
       session.startTransaction();
 
-      // Verify product exists
       const productExists = await Product.findById(productId).session(session);
       if (!productExists) {
         await session.abortTransaction();
@@ -127,7 +111,6 @@ const transferStock = async (req, res, next) => {
         return res.status(404).json({ error: 'Product not found' });
       }
 
-      // Verify both stores exist
       const sourceStoreExists = await Store.findById(sourceStoreId).session(session);
       const destStoreExists = await Store.findById(destinationStoreId).session(session);
       if (!sourceStoreExists || !destStoreExists) {
@@ -136,7 +119,6 @@ const transferStock = async (req, res, next) => {
         return res.status(404).json({ error: 'One or both stores not found' });
       }
 
-      // 1. Decrement source stock atomically. Enforce quantity >= transferQty
       const sourceStock = await Stock.findOneAndUpdate(
         {
           product: productId,
@@ -155,7 +137,6 @@ const transferStock = async (req, res, next) => {
         });
       }
 
-      // 2. Increment destination stock. Upsert if it does not exist.
       const destStock = await Stock.findOneAndUpdate(
         { product: productId, store: destinationStoreId },
         { $inc: { quantity: transferQty } },
@@ -178,7 +159,6 @@ const transferStock = async (req, res, next) => {
 
       const isTransient = error.errorLabels && error.errorLabels.includes('TransientTransactionError');
       if (isTransient && attempt < maxRetries) {
-        // Backoff slightly before retrying
         await new Promise((resolve) => setTimeout(resolve, Math.random() * 50 + 10));
         continue;
       }

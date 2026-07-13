@@ -16,7 +16,6 @@ let adminUser;
 let shopperUser;
 
 before(async function () {
-  // Increase timeout for starting replica set
   this.timeout(120000);
   mongoReplSet = await MongoMemoryReplSet.create({
     replSet: { storageEngine: 'wiredTiger' },
@@ -28,7 +27,6 @@ before(async function () {
   });
   const uri = mongoReplSet.getUri();
   
-  // Close any existing mongoose connections
   await mongoose.disconnect();
   await mongoose.connect(uri);
 });
@@ -42,13 +40,11 @@ after(async function () {
 });
 
 beforeEach(async () => {
-  // Clear all data
   await User.deleteMany({});
   await Product.deleteMany({});
   await Store.deleteMany({});
   await Stock.deleteMany({});
 
-  // Create test users
   const adminRes = await request(app)
     .post('/api/auth/register')
     .send({ username: 'admin', password: 'password123', role: 'admin' });
@@ -113,7 +109,6 @@ describe('Multi-Store Stock Movement API Tests', () => {
     let storeB;
 
     beforeEach(async () => {
-      // Setup default product and stores
       const prodRes = await request(app)
         .post('/api/products')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -134,7 +129,6 @@ describe('Multi-Store Stock Movement API Tests', () => {
     });
 
     it('should adjust stock correctly (positive and negative)', async () => {
-      // 1. Positive adjustment (+50)
       const res1 = await request(app)
         .post('/api/stocks/adjust')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -143,7 +137,6 @@ describe('Multi-Store Stock Movement API Tests', () => {
       res1.status.should.equal(200);
       res1.body.quantity.should.equal(50);
 
-      // 2. Negative adjustment (-20)
       const res2 = await request(app)
         .post('/api/stocks/adjust')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -154,13 +147,11 @@ describe('Multi-Store Stock Movement API Tests', () => {
     });
 
     it('should reject negative adjustments that exceed available stock', async () => {
-      // Start with 10 units
       await request(app)
         .post('/api/stocks/adjust')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ product: product._id, store: storeA._id, quantity: 10 });
 
-      // Try adjusting -15 (which would yield -5)
       const res = await request(app)
         .post('/api/stocks/adjust')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -171,13 +162,11 @@ describe('Multi-Store Stock Movement API Tests', () => {
     });
 
     it('should execute a correct end-to-end transfer', async () => {
-      // 1. Setup initial stock in NYC Store (Store A) = 100
       await request(app)
         .post('/api/stocks/adjust')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ product: product._id, store: storeA._id, quantity: 100 });
 
-      // 2. Transfer 40 from NYC Store (Store A) to LA Store (Store B)
       const res = await request(app)
         .post('/api/stocks/transfer')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -192,21 +181,18 @@ describe('Multi-Store Stock Movement API Tests', () => {
       res.body.sourceStock.quantity.should.equal(60);
       res.body.destinationStock.quantity.should.equal(40);
 
-      // Verify DB values
       const dbStockA = await Stock.findOne({ product: product._id, store: storeA._id });
       const dbStockB = await Stock.findOne({ product: product._id, store: storeB._id });
       dbStockA.quantity.should.equal(60);
       dbStockB.quantity.should.equal(40);
     });
 
-    it('should reject a transfer that exceeds available source stock', async () => {
-      // Setup NYC Store (Store A) = 20
+    it('should reject a transfer that exceeds available stock', async () => {
       await request(app)
         .post('/api/stocks/adjust')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ product: product._id, store: storeA._id, quantity: 20 });
 
-      // Try transferring 25 from NYC Store (Store A) to LA Store (Store B)
       const res = await request(app)
         .post('/api/stocks/transfer')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -220,7 +206,6 @@ describe('Multi-Store Stock Movement API Tests', () => {
       res.status.should.equal(400);
       res.body.error.should.include('insufficient stock');
 
-      // Verify stocks are unmodified (NYC Store = 20, LA Store = 0/nonexistent)
       const dbStockA = await Stock.findOne({ product: product._id, store: storeA._id });
       const dbStockB = await Stock.findOne({ product: product._id, store: storeB._id });
       dbStockA.quantity.should.equal(20);
@@ -230,14 +215,11 @@ describe('Multi-Store Stock Movement API Tests', () => {
     it('should enforce never-negative stock under concurrent requests', async function () {
       this.timeout(20000);
 
-      // 1. Set initial stock to 10
       await request(app)
         .post('/api/stocks/adjust')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ product: product._id, store: storeA._id, quantity: 10 });
 
-      // 2. Perform 5 concurrent transfers of 3 units (total 15 units needed, only 10 available)
-      // Only 3 transfers should succeed (3 * 3 = 9), and 2 should fail.
       const transferPromises = Array.from({ length: 5 }).map(() =>
         request(app)
           .post('/api/stocks/transfer')
@@ -258,7 +240,6 @@ describe('Multi-Store Stock Movement API Tests', () => {
       successes.length.should.equal(3);
       failures.length.should.equal(2);
 
-      // 3. Verify final stock levels (NYC: 1 unit, LA: 9 units)
       const dbStockA = await Stock.findOne({ product: product._id, store: storeA._id });
       const dbStockB = await Stock.findOne({ product: product._id, store: storeB._id });
       dbStockA.quantity.should.equal(1);

@@ -1,31 +1,29 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
-// Helper to generate token
 const generateToken = (id) => {
   return jwt.sign({ id }, process.env.JWT_SECRET || 'fallback_secret', {
     expiresIn: '30d',
   });
 };
 
-// @desc    Register a new user
-// @route   POST /api/auth/register
-// @access  Public
 const registerUser = async (req, res, next) => {
   try {
     const { username, password, role } = req.body;
 
-    if (!username || !password) {
+    if (!username || !password || username.trim() === '') {
       return res.status(400).json({ error: 'Please provide both username and password' });
     }
 
-    // Check if user exists
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters long' });
+    }
+
     const userExists = await User.findOne({ username: username.toLowerCase().trim() });
     if (userExists) {
       return res.status(400).json({ error: 'User already exists' });
     }
 
-    // Validate role if provided
     if (role && !['admin', 'shopper'].includes(role)) {
       return res.status(400).json({ error: "Invalid role. Must be 'admin' or 'shopper'" });
     }
@@ -51,9 +49,6 @@ const registerUser = async (req, res, next) => {
   }
 };
 
-// @desc    Authenticate a user
-// @route   POST /api/auth/login
-// @access  Public
 const loginUser = async (req, res, next) => {
   try {
     const { username, password } = req.body;

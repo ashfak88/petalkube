@@ -1,68 +1,33 @@
-# Design Document: Multi-Store Stock Movement
+# System Design
 
-This document describes the data model, concurrency strategy, and atomicity guarantees implemented in this application.
+This document covers the database models, concurrency strategy, and how transfers are kept atomic.
 
-## Data Model
+## Data Models
 
-The application defines four main collections in MongoDB:
+The system uses four MongoDB collections:
 
-1. **Users (`User`)**:
-   - `username` (unique, lowercase, trimmed string)
-   - `password` (securely hashed using bcrypt)
-   - `role` (enum: `admin`, `shopper`)
+Users: Stores username (unique, lowercase), password (hashed with bcrypt), and role (either admin or shopper).
+Products: Stores product name and its unique sku (uppercase).
+Stores: Stores store name.
+Stock: Connects product and store with a quantity field. A compound index on product and store prevents duplicate stock documents for the same product at the same store.
 
-2. **Products (`Product`)**:
-   - `name` (trimmed string)
-   - `sku` (unique, uppercase, trimmed string)
+## Concurrency Control (Never-Negative Stock)
 
-3. **Stores (`Store`)**:
-   - `name` (unique, trimmed string)
+Instead of doing a read-then-write check in the Node.js application layer (which is prone to race conditions when multiple admins perform updates at the exact same time), safety is handled directly at the database query level.
 
-4. **Stock (`Stock`)**:
-   - `product` (reference to Product)
-   - `store` (reference to Store)
-   - `quantity` (number, minimum value: 0)
-   - **Indices**: A compound unique index on `{ product: 1, store: 1 }` prevents duplicate stock records for a product at the same store.
+1. When decrementing stock, we query using quantity: { $gte: decrementAmount }.
+2. We then decrement the stock atomically using $inc operator.
+3. If the stock level in the database is less than the requested decrement amount, the filter fails to match the document and nModified is 0.
+4. If no document was modified, the application controller aborts the operation and returns a 400 Bad Request HTTP error.
 
----
-
-## Concurrency Control: Never-Negative Stock Guarantee
-
-To ensure stock levels never drop below zero, even under heavy concurrent requests, the system enforces safety at the database level rather than using read-then-write logic in application code:
-
-1. **Atomic Mongo Queries**:
-   - When decrementing stock (either during negative adjustments or transfers), the database query filters by `quantity: { $gte: decrementAmount }`.
-   - The update is executed using the `$inc` operator: `{ $inc: { quantity: -decrementAmount } }`.
-2. **Result Verification**:
-   - MongoDB matches and updates the document atomically using write locks.
-   - If the current stock is less than `decrementAmount`, the query filter matches 0 documents. The update operation returns `nModified: 0`.
-   - In the application code, we check the modified count. If no documents were modified, we abort the operation and return an appropriate HTTP status code (`400 Bad Request`) with a structured JSON error.
-
----
+This is verified by the concurrency tests which send 5 simultaneous requests trying to deplete a stock level of 10. Only 3 succeed, and 2 fail, leaving exactly 1 unit of stock without any race conditions.
 
 ## Atomicity of Transfers
 
-To guarantee that transfers are completely atomic (all-or-nothing), we use **MongoDB Transactions**:
+To guarantee that transfers between two stores fully succeed or fully fail as a single unit, we use MongoDB sessions and transactions.
 
-1. **Session Setup**:
-   - A Mongoose/MongoDB session is started (`mongoose.startSession()`), and a transaction is initiated (`session.startTransaction()`).
-2. **Operations Flow**:
-   - First, decrement the source store's stock using the atomic concurrency filter:
-     ```javascript
-     Stock.findOneAndUpdate(
-       { product: productId, store: sourceStoreId, quantity: { $gte: transferQty } },
-       { $inc: { quantity: -transferQty } },
-       { session }
-     )
-     ```
-   - If this operation returns null (due to insufficient stock or non-existent stock record), we immediately abort the transaction, rollback any changes, and return an error.
-   - Second, increment the destination store's stock (using an upsert if the record does not exist):
-     ```javascript
-     Stock.findOneAndUpdate(
-       { product: productId, store: destinationStoreId },
-       { $inc: { quantity: transferQty } },
-       { upsert: true, session }
-     )
-     ```
-   - If both operations succeed, we commit the transaction (`session.commitTransaction()`).
-   - If any error or validation failure occurs at any point, the catch block aborts the transaction (`session.abortTransaction()`), ensuring that no partial state (such as decrementing source without incrementing destination) is saved.
+1. We start a transaction using startSession.
+2. We try to decrement the quantity of the product at the source store using the never-negative filter above. If it fails (insufficient stock or no stock document), we immediately abort the transaction and rollback.
+3. If the source store decrement succeeds, we increment the destination store's stock using an upsert (so if the stock document doesn't exist yet, it gets created automatically).
+4. If both steps succeed, we commit the transaction.
+5. If an error is thrown or any check fails, the transaction is rolled back completely via abortTransaction. This ensures that we never decrement the source without incrementing the destination.

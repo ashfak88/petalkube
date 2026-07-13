@@ -32,7 +32,6 @@ const getHeaders = () => {
   };
 };
 
-// Simple fetcher helpers using standard headers
 export const api = {
   login: async (username, password) => {
     const res = await fetch(`${API_URL}/auth/login`, {
